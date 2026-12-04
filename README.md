@@ -46,23 +46,50 @@ weekly repository maintenance.
 
 Before enabling the timers, make sure the following are in place:
 
-1. **rclone remote** — configure the backend once and copy `rclone.conf` to the server.
-   Always store the rclone config under `/root/` so the backup service (which runs as root)
-   can write refreshed OAuth tokens back to it without changing ownership of your user config:
+1. **rclone remote for root** — the backup runs as **root** and reads
+   `/root/.config/rclone/rclone.conf`. A remote you configured as your normal user
+   (`~/.config/rclone/rclone.conf`) is **not** seen by the backup. Create the remote
+   directly in root's config on each node:
    ```bash
-   # On your workstation
-   rclone config
-   # Copy to the target node — use the root home directory
-   scp ~/.config/rclone/rclone.conf root@<node>:/root/.config/rclone/rclone.conf
+   sudo mkdir -p /root/.config/rclone
+   sudo rclone config --config /root/.config/rclone/rclone.conf
+   # n (new remote) → name it the same on every node (e.g. "jotta") → choose the backend
+   sudo rclone --config /root/.config/rclone/rclone.conf lsd jotta:   # test access
    ```
+   - **Jottacloud:** choose *Standard authentication* and paste a *personal login token*
+     from jottacloud.com → Settings → Security. No browser needed, so it works over SSH.
+     Create a **separate token per node** rather than copying `rclone.conf` between
+     machines: OAuth-style tokens are refreshed and rewritten by rclone, and nodes
+     sharing one token can invalidate each other.
+   - **Never** point `RCLONE_CONFIG` at a file under `/home/` — root would rewrite it on
+     token refresh and lock your user out of it (see
+     [rclone config and root ownership](#rclone-config-and-root-ownership)).
 
 2. **Edit `/etc/default/node-backup`** — set at minimum:
-   - `RESTIC_REPOSITORY` — e.g. `rclone:mys3bucket:backups/web01`
-   - `RESTIC_PASSWORD` — a long, random password (store it safely)
+   - `RESTIC_REPOSITORY` — e.g. `rclone:jotta:backups/web01` (one repository per node)
+   - `RESTIC_PASSWORD` — a long, random password in `'single quotes'` (store it safely)
    - `RCLONE_CONFIG` — `/root/.config/rclone/rclone.conf`
-   - `BACKUP_PATHS` — space-separated list of directories to back up
+   - `BACKUP_PATHS` — **the default only covers `/etc /var/backups`.** Add where this
+     node's data actually lives (see "Finding what to back up" below)
+   - `PRE_BACKUP_COMMAND` — the dump scripts, if the node runs databases
    - `NODE_BACKUP_NAME` — a human-readable name for this node
    - `WEBHOOK_URL` + `WEBHOOK_BEARER_TOKEN` — if you want failure alerts
+
+   **Finding what to back up.** For Docker hosts, list where containers keep data:
+   ```bash
+   sudo docker ps -q | xargs -r sudo docker inspect \
+     --format '{{.Name}}{{range .Mounts}}  {{.Type}}:{{.Source}}{{end}}'
+   ```
+   `bind:` sources are host directories — add their parent (e.g. `/srv/docker`,
+   `/opt/stacks`). `volume:` sources live under `/var/lib/docker/volumes` — add that path
+   if you use named volumes. Also add the directories with your compose files, and any
+   home directories or `/opt` / `/srv` data that is not regenerable.
+
+   After the first run, check what was actually included:
+   ```bash
+   sudo node-backup-restic snapshots          # the Paths column
+   sudo node-backup-restic stats latest       # total size
+   ```
 
 3. **Test a manual run** before enabling the timers:
    ```bash
@@ -104,15 +131,25 @@ Key variables at a glance:
 | `CHECK_READ_DATA_SUBSET` | Share of repository data re-downloaded and verified weekly (`5%`) |
 | `STATUS_MAX_AGE_HOURS` | Alert if the last successful backup is older than this (`26`) |
 | `PRUNE_STATUS_MAX_AGE_HOURS` | Same for prune/check (`192` = 8 days) |
-| `RESTIC_VERSION` | restic release to install (`latest` or e.g. `0.18.0`) |
-| `RCLONE_VERSION` | rclone release to install (`latest` or e.g. `1.76.0`) |
-| `RESTIC_RETRY_LOCK` | How long to wait for a repository lock held by another job (`1h`) |
+| `NODE_BACKUP_RESTIC_VERSION` | restic release to install (`latest` or e.g. `0.18.0`) |
+| `NODE_BACKUP_RCLONE_VERSION` | rclone release to install (`latest` or e.g. `1.76.0`) |
+| `BACKUP_RETRY_LOCK` | How long to wait for a repository lock held by another job (`1h`) |
+| `RCLONE_*` (optional) | Any rclone flag as env var, e.g. `RCLONE_BWLIMIT="10M"` — see note below |
 | `NODE_BACKUP_NAME` | Node identifier included in webhook alerts |
 | `PRE_BACKUP_COMMAND` | Command to run before backup starts |
 | `POST_BACKUP_COMMAND` | Command to run after backup succeeds |
 | `WEBHOOK_ENABLED` | `1` to enable failure webhook, `0` to disable |
 | `WEBHOOK_URL` | Webhook endpoint URL |
 | `WEBHOOK_BEARER_TOKEN` | Bearer token for webhook authentication |
+
+**Variable naming:** everything in the env file is exported to restic and rclone. rclone
+treats any `RCLONE_<FLAG>` variable as the flag `--<flag>`, and restic reads several
+`RESTIC_*` variables. That lets you tune rclone from the env file (e.g.
+`RCLONE_BWLIMIT="10M"`, `RCLONE_TRANSFERS=2`), but it also means you must not invent
+new variables with those prefixes.
+
+**Quoting:** the env file is read by bash. Put passwords and tokens in `'single quotes'`
+so characters like `$` are taken literally.
 
 ---
 
@@ -471,7 +508,8 @@ sudo ./install.sh
 ```
 
 Re-running the installer always updates the scripts, the systemd units and (with
-`RESTIC_VERSION` / `RCLONE_VERSION` set to `latest`) restic and rclone themselves. Schedules, memory limits and timeouts are
+`NODE_BACKUP_RESTIC_VERSION` / `NODE_BACKUP_RCLONE_VERSION` set to `latest`) restic and
+rclone themselves. Schedules, memory limits and timeouts are
 written into the systemd units at this point, so re-run it after changing those.
 
 It **never overwrites** `/etc/default/node-backup` or `/etc/node-backup-excludes.txt`.

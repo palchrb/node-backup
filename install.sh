@@ -86,8 +86,15 @@ BACKUP_MEMORY_MAX="${BACKUP_MEMORY_MAX:-1500M}"
 PRUNE_MEMORY_MAX="${PRUNE_MEMORY_MAX:-2G}"
 BACKUP_TIMEOUT="${BACKUP_TIMEOUT:-12h}"
 PRUNE_TIMEOUT="${PRUNE_TIMEOUT:-24h}"
-RESTIC_VERSION="${RESTIC_VERSION:-latest}"
-RCLONE_VERSION="${RCLONE_VERSION:-latest}"
+# Older configs used RESTIC_VERSION / RCLONE_VERSION. RCLONE_VERSION must not
+# stay in the env file: rclone reads it as its --version flag and fails.
+RESTIC_VERSION="${NODE_BACKUP_RESTIC_VERSION:-${RESTIC_VERSION:-latest}}"
+RCLONE_VERSION="${NODE_BACKUP_RCLONE_VERSION:-${RCLONE_VERSION:-latest}}"
+if [[ -f /etc/default/node-backup ]] && grep -q '^RCLONE_VERSION=' /etc/default/node-backup; then
+  sed -i 's/^RCLONE_VERSION=/NODE_BACKUP_RCLONE_VERSION=/' /etc/default/node-backup
+  echo ">> Renamed RCLONE_VERSION -> NODE_BACKUP_RCLONE_VERSION in /etc/default/node-backup"
+  echo "   (rclone reads RCLONE_VERSION as its --version flag, which broke every backup)"
+fi
 
 # -----------------------------------------------------------------------------
 # 6b. Install restic from the official GitHub release (SHA256-verified)
