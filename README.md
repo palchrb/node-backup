@@ -427,7 +427,7 @@ Example payload:
   "host": "web01.example.com",
   "status": "FAIL",
   "timestamp": "2026-03-24T09:00:02+00:00",
-  "message": "node-backup problems on web01.example.com: backup failed at 2026-03-24T03:41:12+00:00: pre-backup command failed (rc=1)"
+  "message": "[web01] node-backup problems on web01 (web01.example.com): backup failed at 2026-03-24T03:41:12+00:00: pre-backup command failed (rc=1)"
 }
 ```
 

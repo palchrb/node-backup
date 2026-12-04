@@ -70,8 +70,12 @@ if [[ ${#problems[@]} -eq 0 ]]; then
 fi
 
 HOSTNAME_FQDN="$(hostname -f 2>/dev/null || hostname)"
-NODE_NAME="${NODE_BACKUP_NAME:-node-backup}"
-MESSAGE="node-backup problems on $HOSTNAME_FQDN: $(IFS='|'; echo "${problems[*]}" | sed 's/|/; /g')"
+NODE_NAME="${NODE_BACKUP_NAME:-$HOSTNAME_FQDN}"
+# Lead with the node name (many receivers only show "message"); add the
+# hostname when it differs, so the machine is still identifiable.
+NODE_LABEL="$NODE_NAME"
+[[ "$NODE_NAME" != "$HOSTNAME_FQDN" ]] && NODE_LABEL="$NODE_NAME ($HOSTNAME_FQDN)"
+MESSAGE="[$NODE_NAME] node-backup problems on $NODE_LABEL: $(IFS='|'; echo "${problems[*]}" | sed 's/|/; /g')"
 
 json_escape() {
   local s="$1"
