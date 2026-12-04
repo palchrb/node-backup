@@ -23,6 +23,14 @@ load_env() {
   fi
   # shellcheck disable=SC1090
   source "$f"
+  # rclone reads RCLONE_<FLAG> variables as flags; an RCLONE_VERSION left over
+  # from an older config becomes --version and makes every rclone call fail.
+  # systemd exports it via EnvironmentFile, so unset it for child processes.
+  if [[ -n "${RCLONE_VERSION+x}" ]]; then
+    echo "WARNING: RCLONE_VERSION in $f is ignored (rclone would read it as --version)." >&2
+    echo "         Re-run install.sh to rename it to NODE_BACKUP_RCLONE_VERSION." >&2
+    unset RCLONE_VERSION
+  fi
 }
 
 status_file_path() {
@@ -52,7 +60,7 @@ restic_cmd() {
     RESTIC_PASSWORD="$RESTIC_PASSWORD" \
     RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-/var/cache/restic}" \
     RCLONE_CONFIG="$RCLONE_CONFIG" \
-    restic --retry-lock "${RESTIC_RETRY_LOCK:-1h}" "$@"
+    restic --retry-lock "${BACKUP_RETRY_LOCK:-${RESTIC_RETRY_LOCK:-1h}}" "$@"
 }
 
 # run_logged <label> <command...>

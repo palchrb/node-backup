@@ -104,15 +104,25 @@ Key variables at a glance:
 | `CHECK_READ_DATA_SUBSET` | Share of repository data re-downloaded and verified weekly (`5%`) |
 | `STATUS_MAX_AGE_HOURS` | Alert if the last successful backup is older than this (`26`) |
 | `PRUNE_STATUS_MAX_AGE_HOURS` | Same for prune/check (`192` = 8 days) |
-| `RESTIC_VERSION` | restic release to install (`latest` or e.g. `0.18.0`) |
-| `RCLONE_VERSION` | rclone release to install (`latest` or e.g. `1.76.0`) |
-| `RESTIC_RETRY_LOCK` | How long to wait for a repository lock held by another job (`1h`) |
+| `NODE_BACKUP_RESTIC_VERSION` | restic release to install (`latest` or e.g. `0.18.0`) |
+| `NODE_BACKUP_RCLONE_VERSION` | rclone release to install (`latest` or e.g. `1.76.0`) |
+| `BACKUP_RETRY_LOCK` | How long to wait for a repository lock held by another job (`1h`) |
+| `RCLONE_*` (optional) | Any rclone flag as env var, e.g. `RCLONE_BWLIMIT="10M"` — see note below |
 | `NODE_BACKUP_NAME` | Node identifier included in webhook alerts |
 | `PRE_BACKUP_COMMAND` | Command to run before backup starts |
 | `POST_BACKUP_COMMAND` | Command to run after backup succeeds |
 | `WEBHOOK_ENABLED` | `1` to enable failure webhook, `0` to disable |
 | `WEBHOOK_URL` | Webhook endpoint URL |
 | `WEBHOOK_BEARER_TOKEN` | Bearer token for webhook authentication |
+
+**Variable naming:** everything in the env file is exported to restic and rclone. rclone
+treats any `RCLONE_<FLAG>` variable as the flag `--<flag>`, and restic reads several
+`RESTIC_*` variables. That lets you tune rclone from the env file (e.g.
+`RCLONE_BWLIMIT="10M"`, `RCLONE_TRANSFERS=2`), but it also means you must not invent
+new variables with those prefixes.
+
+**Quoting:** the env file is read by bash. Put passwords and tokens in `'single quotes'`
+so characters like `$` are taken literally.
 
 ---
 
@@ -471,7 +481,8 @@ sudo ./install.sh
 ```
 
 Re-running the installer always updates the scripts, the systemd units and (with
-`RESTIC_VERSION` / `RCLONE_VERSION` set to `latest`) restic and rclone themselves. Schedules, memory limits and timeouts are
+`NODE_BACKUP_RESTIC_VERSION` / `NODE_BACKUP_RCLONE_VERSION` set to `latest`) restic and
+rclone themselves. Schedules, memory limits and timeouts are
 written into the systemd units at this point, so re-run it after changing those.
 
 It **never overwrites** `/etc/default/node-backup` or `/etc/node-backup-excludes.txt`.
