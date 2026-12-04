@@ -63,6 +63,35 @@ restic_cmd() {
     restic --retry-lock "${BACKUP_RETRY_LOCK:-${RESTIC_RETRY_LOCK:-1h}}" "$@"
 }
 
+# Optional secondary repository (e.g. a second machine via sftp), kept as a
+# copy of the primary with `restic copy`. Enabled when SECONDARY_REPOSITORY
+# is set.
+has_secondary() {
+  [[ -n "${SECONDARY_REPOSITORY:-}" ]]
+}
+
+restic_secondary() {
+  env \
+    RESTIC_REPOSITORY="$SECONDARY_REPOSITORY" \
+    RESTIC_PASSWORD="${SECONDARY_PASSWORD:-}" \
+    RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-/var/cache/restic}" \
+    RCLONE_CONFIG="$RCLONE_CONFIG" \
+    restic --retry-lock "${BACKUP_RETRY_LOCK:-${RESTIC_RETRY_LOCK:-1h}}" "$@"
+}
+
+# Runs restic against the SECONDARY repository with the PRIMARY as source
+# (--from-repo), for `restic copy` and `restic init --copy-chunker-params`.
+restic_secondary_from_primary() {
+  env \
+    RESTIC_FROM_REPOSITORY="$RESTIC_REPOSITORY" \
+    RESTIC_FROM_PASSWORD="$RESTIC_PASSWORD" \
+    RESTIC_REPOSITORY="$SECONDARY_REPOSITORY" \
+    RESTIC_PASSWORD="${SECONDARY_PASSWORD:-}" \
+    RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-/var/cache/restic}" \
+    RCLONE_CONFIG="$RCLONE_CONFIG" \
+    restic --retry-lock "${BACKUP_RETRY_LOCK:-${RESTIC_RETRY_LOCK:-1h}}" "$@"
+}
+
 # run_logged <label> <command...>
 # Runs a command with stderr captured; on failure the captured stderr is
 # written to the log (indented) so the reason for the failure is visible.

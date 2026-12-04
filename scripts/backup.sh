@@ -120,12 +120,59 @@ if [[ ${#RET_ARGS[@]} -gt 0 ]]; then
 fi
 
 # -----------------------------------------------------------------------------
+# Secondary repository (optional): copy this host's snapshots from the primary.
+# `restic copy` skips snapshots already present, so after a failed night the
+# next run catches up automatically. Data is pruned by the weekly prune job.
+# -----------------------------------------------------------------------------
+secondary_problem=""
+if has_secondary; then
+  log "Secondary repository: $SECONDARY_REPOSITORY"
+  set +e
+  run_logged "secondary cat config" restic_secondary cat config >/dev/null
+  sec_rc=$?
+  set -e
+
+  if [[ $sec_rc -eq 10 ]]; then
+    # --copy-chunker-params makes deduplication work across the two repos,
+    # so copying does not re-upload data the secondary already has.
+    log "Secondary does not exist — running restic init --copy-chunker-params"
+    set +e
+    run_logged "secondary init" restic_secondary_from_primary init --copy-chunker-params
+    sec_rc=$?
+    set -e
+  fi
+
+  if [[ $sec_rc -ne 0 ]]; then
+    secondary_problem="secondary repository not reachable (rc=$sec_rc)"
+  else
+    log "Copying snapshots to secondary"
+    set +e
+    restic_secondary_from_primary copy --host "$HOSTNAME_FQDN" --tag node-backup
+    copy_rc=$?
+    set -e
+    if [[ $copy_rc -ne 0 ]]; then
+      secondary_problem="copy to secondary failed (rc=$copy_rc)"
+    elif [[ ${#RET_ARGS[@]} -gt 0 ]]; then
+      set +e
+      run_logged "secondary forget" restic_secondary forget \
+        --host "$HOSTNAME_FQDN" --tag node-backup --group-by host,tags \
+        "${RET_ARGS[@]}"
+      sf_rc=$?
+      set -e
+      [[ $sf_rc -eq 0 ]] || secondary_problem="forget on secondary failed (rc=$sf_rc)"
+    fi
+  fi
+  [[ -z "$secondary_problem" ]] || log "ERROR: $secondary_problem"
+fi
+
+# -----------------------------------------------------------------------------
 # Final status
 # -----------------------------------------------------------------------------
 problems=()
 [[ $pre_rc    -ne 0 ]] && problems+=("pre-backup command failed (rc=$pre_rc)")
 [[ $rc        -eq 3 ]] && problems+=("some files could not be read (rc=3)")
 [[ $forget_rc -ne 0 ]] && problems+=("forget failed (rc=$forget_rc)")
+[[ -n "$secondary_problem" ]] && problems+=("$secondary_problem")
 
 if [[ ${#problems[@]} -gt 0 ]]; then
   detail="$(IFS=';'; echo "${problems[*]}")"

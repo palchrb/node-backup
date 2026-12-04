@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # prune.sh — weekly repository maintenance: prune, then integrity check.
+# Runs for the primary repository and, if configured, the secondary one.
 #
 # restic forget (run daily in backup.sh) marks old snapshots as unreferenced.
 # restic prune (this script) repacks pack files and removes data that no
@@ -7,7 +8,7 @@
 # reads back a random subset of the actual data, so silent corruption on the
 # storage backend is detected long before you need to restore.
 #
-# Status is pessimistic: RUNNING at start, OK only when both steps succeed.
+# Status is pessimistic: RUNNING at start, OK only when every step succeeded.
 set -euo pipefail
 
 # shellcheck disable=SC1091
@@ -17,37 +18,53 @@ load_env
 PRUNE_STATUS_FILE="$(prune_status_file_path)"
 write_status "$PRUNE_STATUS_FILE" RUNNING "started"
 
-log "Starting restic prune"
-set +e
-restic_cmd prune
-prune_rc=$?
-set -e
-
-if [[ $prune_rc -ne 0 ]]; then
-  write_status "$PRUNE_STATUS_FILE" FAIL "restic prune failed (rc=$prune_rc)"
-  log "ERROR: restic prune failed (rc=$prune_rc)"
-  exit $prune_rc
-fi
-log "Prune complete"
-
 # CHECK_READ_DATA_SUBSET: e.g. "5%" reads a random 5% of all pack data each
 # week. Empty = structural check only (no data download).
-CHECK_ARGS=()
+CHECK_ARGS=(--with-cache)
 if [[ -n "${CHECK_READ_DATA_SUBSET:-}" ]]; then
   CHECK_ARGS+=(--read-data-subset="$CHECK_READ_DATA_SUBSET")
 fi
 
-log "Starting restic check ${CHECK_ARGS[*]:-}"
-set +e
-restic_cmd check --with-cache "${CHECK_ARGS[@]}"
-check_rc=$?
-set -e
+problems=()
 
-if [[ $check_rc -ne 0 ]]; then
-  write_status "$PRUNE_STATUS_FILE" FAIL "restic check failed (rc=$check_rc) — repository may be damaged"
-  log "ERROR: restic check failed (rc=$check_rc)"
-  exit $check_rc
+# maintain <label> <restic-function>
+maintain() {
+  local label="$1" fn="$2" rc
+  log "[$label] Starting restic prune"
+  set +e
+  "$fn" prune
+  rc=$?
+  set -e
+  if [[ $rc -ne 0 ]]; then
+    problems+=("$label: restic prune failed (rc=$rc)")
+    log "ERROR: [$label] restic prune failed (rc=$rc)"
+    return
+  fi
+
+  log "[$label] Starting restic check ${CHECK_ARGS[*]}"
+  set +e
+  "$fn" check "${CHECK_ARGS[@]}"
+  rc=$?
+  set -e
+  if [[ $rc -ne 0 ]]; then
+    problems+=("$label: restic check failed (rc=$rc) — repository may be damaged")
+    log "ERROR: [$label] restic check failed (rc=$rc)"
+    return
+  fi
+  log "[$label] maintenance OK"
+}
+
+maintain primary restic_cmd
+if has_secondary; then
+  maintain secondary restic_secondary
 fi
 
-write_status "$PRUNE_STATUS_FILE" OK "prune_rc=0 check_rc=0"
+if [[ ${#problems[@]} -gt 0 ]]; then
+  detail="$(IFS=';'; echo "${problems[*]}")"
+  write_status "$PRUNE_STATUS_FILE" FAIL "$detail"
+  log "Repository maintenance finished with problems: $detail"
+  exit 1
+fi
+
+write_status "$PRUNE_STATUS_FILE" OK "prune+check OK"
 log "Repository maintenance complete"

@@ -438,6 +438,56 @@ completion (`BACKUP_SCHEDULE` + `BACKUP_SCHEDULE_JITTER` + estimated runtime).
 
 ---
 
+## Secondary repository (optional)
+
+Set `SECONDARY_REPOSITORY` (and `SECONDARY_PASSWORD`) to keep a second copy of the
+backups in another place — typically a machine at home over SFTP, in addition to the
+cloud:
+
+```bash
+SECONDARY_REPOSITORY='sftp:borg@raspberrypi:/mnt/backup/restic-vds'
+SECONDARY_PASSWORD='...'
+```
+
+After every successful backup, this node's snapshots are copied from the primary with
+`restic copy`. Snapshots already present are skipped, so if the target was offline one
+night, the next run catches up. Retention is applied to the secondary as well, and the
+weekly maintenance job prunes and checks both repositories. A failed copy or an
+unreachable target marks the run FAIL and is alerted.
+
+If the secondary repository does not exist yet, it is created with
+`init --copy-chunker-params`, so data deduplicates across the two repositories.
+
+For SFTP, root on the node needs passwordless SSH to the target:
+```bash
+sudo ssh borg@raspberrypi true      # must succeed without a prompt
+```
+
+Inspect it with `sudo node-backup-restic --secondary snapshots`.
+
+---
+
+## Migrating from an existing restic setup
+
+You can keep using an existing repository and its history:
+
+1. Point `RESTIC_REPOSITORY` (and `SECONDARY_REPOSITORY`) at the existing repositories
+   and copy the passwords over (in `'single quotes'`).
+2. **Tag the existing snapshots once.** node-backup only applies retention to snapshots
+   tagged `node-backup`; without this, the old snapshots would never be expired:
+   ```bash
+   sudo node-backup-restic tag --host "$(hostname -f)" --add node-backup
+   sudo node-backup-restic --secondary tag --host "$(hostname -f)" --add node-backup
+   ```
+   Snapshots must have been made with the same `--host` (node-backup uses
+   `hostname -f`); check with `sudo node-backup-restic snapshots`.
+3. Merge the old exclude list into `/etc/node-backup-excludes.txt`.
+4. Replace hand-written database dump commands with the dump scripts (see below), and
+   delete the old dump directory once the new dumps are in place.
+5. Run a backup manually, verify, then disable the old timers.
+
+---
+
 ## Integrity checks
 
 After every weekly prune, `restic check --read-data-subset=5%` runs. It verifies the
@@ -534,6 +584,7 @@ sudo node-backup-restic ls latest /etc/nginx            # browse a snapshot
 sudo node-backup-restic restore latest --target /restore/test
 sudo node-backup-restic restore latest --target /restore --include /var/backups/postgresql
 sudo node-backup-restic restore <snapshot-id> --target /restore/old
+sudo node-backup-restic --secondary snapshots           # the secondary repository
 ```
 
 ---

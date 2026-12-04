@@ -7,6 +7,7 @@
 #   sudo node-backup-restic ls latest /etc
 #   sudo node-backup-restic restore latest --target /restore/test --include /etc/nginx
 #   sudo node-backup-restic check
+#   sudo node-backup-restic --secondary snapshots     # the secondary repository
 set -euo pipefail
 
 if [[ $EUID -ne 0 ]]; then
@@ -18,4 +19,10 @@ fi
 source /usr/local/lib/node-backup/lib.sh
 load_env
 
-restic_cmd "$@"
+if [[ "${1:-}" == "--secondary" ]]; then
+  shift
+  has_secondary || { echo "SECONDARY_REPOSITORY is not set in /etc/default/node-backup" >&2; exit 1; }
+  restic_secondary "$@"
+else
+  restic_cmd "$@"
+fi
